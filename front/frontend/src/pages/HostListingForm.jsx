@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { authHeaders } from '../utils/authHeaders';
 import './HostListingForm.css';
 import './HostListingForm.css';
 
@@ -80,7 +81,7 @@ const HostListingForm = () => {
 
         console.log('Sending data:', dataToSend);
         
-        const response = await axios.post('http://localhost:5000/api/listings', dataToSend);
+        const response = await axios.post('http://localhost:5000/api/listings', dataToSend, { headers: authHeaders() });
         console.log('Listing created:', response.data);
         navigate('/');
     } catch (err) {

@@ -1,45 +1,26 @@
 const express = require('express');
+const Listing = require('../models/Listing');
 const Review = require('../models/Review');
+const { requireAuth } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const schemas = require('../validation/schemas');
+const HttpError = require('../utils/httpError');
+
 const router = express.Router({ mergeParams: true }); // mergeParams est essentiel !
 
-// Route 1: GET /api/listings/:listingId/reviews
-// Récupérer tous les avis pour une annonce spécifique
+// GET /api/listings/:listingId/reviews (public)
 router.get('/', async (req, res) => {
-    try {
-        const reviews = await Review.find({ listing: req.params.listingId })
-            // Optionnel: on pourrait 'populate' (remplir) le champ user ici si le modèle User existait.
-            .sort({ createdAt: -1 }); // Les plus récents en premier
-            
-        res.status(200).json(reviews);
-    } catch (error) {
-        res.status(500).json({ message: "Erreur lors de la récupération des avis.", error: error.message });
-    }
+    const reviews = await Review.find({ listing: req.params.listingId }).sort({ createdAt: -1 });
+    res.status(200).json(reviews);
 });
 
-// Route 2: POST /api/listings/:listingId/reviews
-// Créer un nouvel avis pour une annonce spécifique
-router.post('/', async (req, res) => {
-    try {
-        const { rating, comment, userName, stayDuration } = req.body;
-        const listingId = req.params.listingId;
+// POST /api/listings/:listingId/reviews (connecté)
+router.post('/', requireAuth, validate(schemas.createReview), async (req, res) => {
+    const { listingId } = req.params;
+    if (!(await Listing.exists({ _id: listingId }))) throw new HttpError(404, 'Annonce introuvable');
 
-        if (!rating || !comment) {
-            return res.status(400).json({ message: "Note et commentaire sont requis." });
-        }
-
-        const newReview = new Review({
-            rating,
-            comment,
-            userName,
-            stayDuration,
-            listing: listingId,
-        });
-
-        await newReview.save();
-        res.status(201).json(newReview);
-    } catch (error) {
-        res.status(400).json({ message: "Erreur lors de l'ajout de l'avis.", error: error.message });
-    }
+    const review = await Review.create({ ...req.body, listing: listingId, user: req.user._id });
+    res.status(201).json(review);
 });
 
 module.exports = router;

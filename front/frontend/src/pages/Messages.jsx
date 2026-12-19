@@ -1,5 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import axios from 'axios';
+import { useAuth } from '../contexts/AuthContext';
+import { authHeaders } from '../utils/authHeaders';
 import './Messages.css';
 import { Link, useNavigate } from 'react-router-dom';
 
@@ -14,6 +16,7 @@ const formatDate = (dateString) => {
 
 const Messages = () => {
     const navigate = useNavigate();
+    const { user } = useAuth();
     // plus de filtres manuels: on charge toutes les conversations
     const [rawMessages, setRawMessages] = useState([]);
     const [status, setStatus] = useState('idle');
@@ -31,7 +34,7 @@ const Messages = () => {
             setStatus('loading');
             setError('');
             try {
-                const res = await axios.get(`${API_BASE_URL}/api/messages`);
+                const res = await axios.get(`${API_BASE_URL}/api/messages`, { headers: authHeaders() });
                 setRawMessages(res.data || []);
                 setStatus('success');
                 if (preselect) {
@@ -42,7 +45,9 @@ const Messages = () => {
                 }
             } catch (err) {
                 console.error('Erreur chargement messages', err);
-                setError("Impossible de charger les messages.");
+                setError(err.response?.status === 401
+                    ? 'Connectez-vous pour voir vos messages.'
+                    : "Impossible de charger les messages.");
                 setStatus('error');
             }
         };
@@ -79,11 +84,11 @@ const Messages = () => {
 
     const markConversationRead = async () => {
         if (!activeMessages.length) return;
-        const toMark = activeMessages.filter(m => m.status === 'new');
+        const toMark = activeMessages.filter(m => m.status === 'new' && m.sender !== user?._id); // only received messages
         if (!toMark.length) return;
         setMarking(true);
         try {
-            await Promise.all(toMark.map(m => axios.patch(`${API_BASE_URL}/api/messages/${m._id}/status`, { status: 'read' })));
+            await Promise.all(toMark.map(m => axios.patch(`${API_BASE_URL}/api/messages/${m._id}/status`, { status: 'read' }, { headers: authHeaders() })));
             setRawMessages(prev => prev.map(m => toMark.find(x=>x._id===m._id) ? { ...m, status: 'read' } : m));
         } catch (err) {
             console.error('Erreur marquage lu', err);

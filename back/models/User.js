@@ -17,7 +17,8 @@ const userSchema = new mongoose.Schema({
     },
     password: {
         type: String,
-        required: true
+        required: true,
+        select: false // never loaded unless a query asks for it with .select('+password')
     },
     role: {
         type: String,
@@ -29,11 +30,19 @@ const userSchema = new mongoose.Schema({
 // Middleware: Hash password before saving
 userSchema.pre('save', async function(next) {
     if (!this.isModified('password')) {
-        next();
+        return next();
     }
     const salt = await bcrypt.genSalt(10);
     this.password = await bcrypt.hash(this.password, salt);
     next();
+});
+
+// Never include the password hash when a user is sent as JSON
+userSchema.set('toJSON', {
+    transform: (_doc, ret) => {
+        delete ret.password;
+        return ret;
+    }
 });
 
 // Method: Compare entered password with hashed password

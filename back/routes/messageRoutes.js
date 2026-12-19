@@ -1,77 +1,64 @@
 const express = require('express');
 const ContactMessage = require('../models/ContactMessage');
+const Listing = require('../models/Listing');
+const { requireAuth } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const schemas = require('../validation/schemas');
+const HttpError = require('../utils/httpError');
 
 const router = express.Router();
+router.use(requireAuth);
+
+// ContactMessage.listingId is stored as a string. Access is based on who owns the
+// listing, not on hostEmail, because hostEmail is supplied by the sender.
+const getOwnListingIds = async (userId) =>
+    (await Listing.distinct('_id', { owner: userId })).map(String);
 
 // Enregistrer un nouveau message pour un hôte
-router.post('/', async (req, res) => {
-    try {
-        const { email, message, listingId, listingTitle, hostName, hostEmail } = req.body;
-
-        if (!email || !message || !listingId || !listingTitle) {
-            return res.status(400).json({ message: 'Email, message, listingId et listingTitle sont requis.' });
-        }
-
-        if (message.trim().length < 10) {
-            return res.status(400).json({ message: 'Le message doit contenir au moins 10 caractères.' });
-        }
-
-        const newMessage = await ContactMessage.create({ email, message, listingId, listingTitle, hostName, hostEmail });
-        return res.status(201).json(newMessage);
-    } catch (error) {
-        return res.status(500).json({ message: 'Erreur lors de la création du message', error: error.message });
-    }
+router.post('/', validate(schemas.createMessage), async (req, res) => {
+    const message = await ContactMessage.create({ ...req.body, sender: req.user._id });
+    res.status(201).json(message);
 });
 
-// Récupérer tous les messages (toutes conversations)
-router.get('/', async (_req, res) => {
-    try {
-        const messages = await ContactMessage.find().sort({ createdAt: -1 });
-        return res.status(200).json(messages);
-    } catch (error) {
-        return res.status(500).json({ message: 'Erreur lors de la récupération des messages', error: error.message });
-    }
+// Messages envoyés par l'utilisateur + messages reçus sur ses annonces
+router.get('/', async (req, res) => {
+    const ownListingIds = await getOwnListingIds(req.user._id);
+    const messages = await ContactMessage.find({
+        $or: [{ sender: req.user._id }, { listingId: { $in: ownListingIds } }],
+    }).sort({ createdAt: -1 });
+    res.status(200).json(messages);
 });
 
-// Récupérer tous les messages pour un listing donné (utile pour un tableau de bord hôte)
+// Messages d'une annonce (propriétaire de l'annonce)
 router.get('/listing/:listingId', async (req, res) => {
-    try {
-        const messages = await ContactMessage.find({ listingId: req.params.listingId }).sort({ createdAt: -1 });
-        return res.status(200).json(messages);
-    } catch (error) {
-        return res.status(500).json({ message: 'Erreur lors de la récupération des messages', error: error.message });
+    const { listingId } = req.params;
+    if (!(await getOwnListingIds(req.user._id)).includes(listingId)) {
+        throw new HttpError(403, 'Only the owner of this listing can see its messages.');
     }
+    const messages = await ContactMessage.find({ listingId }).sort({ createdAt: -1 });
+    res.status(200).json(messages);
 });
 
-// Récupérer tous les messages associés à un hôte via son email (tableau de bord)
+// Messages reçus par un hôte sur ses annonces (uniquement son propre email)
 router.get('/host/:hostEmail', async (req, res) => {
-    try {
-        const { hostEmail } = req.params;
-        const messages = await ContactMessage.find({ hostEmail }).sort({ createdAt: -1 });
-        return res.status(200).json(messages);
-    } catch (error) {
-        return res.status(500).json({ message: 'Erreur lors de la récupération des messages par hôte', error: error.message });
+    if (req.params.hostEmail.toLowerCase() !== req.user.email) {
+        throw new HttpError(403, 'You can only see your own messages.');
     }
+    const ownListingIds = await getOwnListingIds(req.user._id);
+    const messages = await ContactMessage.find({ listingId: { $in: ownListingIds } }).sort({ createdAt: -1 });
+    res.status(200).json(messages);
 });
 
-// Mettre à jour le statut d'un message (new|read|archived)
-router.patch('/:id/status', async (req, res) => {
-    try {
-        const { status } = req.body;
-        const allowed = ['new', 'read', 'archived'];
-        if (!allowed.includes(status)) {
-            return res.status(400).json({ message: 'Statut invalide.' });
-        }
-        const updated = await ContactMessage.findByIdAndUpdate(
-            req.params.id,
-            { status },
-            { new: true }
-        );
-        if (!updated) return res.status(404).json({ message: 'Message non trouvé.' });
-        return res.status(200).json(updated);
-    } catch (error) {
-        return res.status(500).json({ message: 'Erreur lors de la mise à jour du statut', error: error.message });
+// Mettre à jour le statut d'un message (propriétaire de l'annonce)
+router.patch('/:id/status', validate(schemas.messageStatus), async (req, res) => {
+    const message = await ContactMessage.findById(req.params.id);
+    if (!message) throw new HttpError(404, 'Message non trouvé.');
+    if (!(await getOwnListingIds(req.user._id)).includes(message.listingId)) {
+        throw new HttpError(403, 'Only the owner of the listing can change the status of a message.');
     }
+    message.status = req.body.status;
+    await message.save();
+    res.status(200).json(message);
 });
 
 module.exports = router;

@@ -30,6 +30,11 @@ const LoginSignup = () => {
             login(response.data, rememberMe);
             navigate('/profile');
         } catch (err) {
+            // Le serveur a refusé la demande (mauvais mot de passe, champ invalide...)
+            if (err.response && err.response.status < 500) {
+                setError(err.response.data?.message || 'Request refused.');
+                return;
+            }
             // Fallback hors-ligne / erreur serveur: créer session locale minimale
             const fallbackUser = {
                 username: username || email.split('@')[0] || 'User',

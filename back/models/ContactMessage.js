@@ -1,6 +1,11 @@
 const mongoose = require('mongoose');
 
 const contactMessageSchema = new mongoose.Schema({
+    // Utilisateur connecté qui a envoyé le message
+    sender: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+    },
     email: {
         type: String,
         required: [true, 'Un email est requis pour contacter un hôte'],
