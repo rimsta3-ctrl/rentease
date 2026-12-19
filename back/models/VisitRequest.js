@@ -7,6 +7,11 @@ const visitRequestSchema = new mongoose.Schema({
         ref: 'Listing',
         required: true,
     },
+    // Utilisateur connecté qui a fait la demande
+    requester: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+    },
     requesterName: {
         type: String,
         default: 'Visiteur',

@@ -1,79 +1,80 @@
 const express = require('express');
+const Listing = require('../models/Listing');
 const VisitRequest = require('../models/VisitRequest');
+const { requireAuth } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const schemas = require('../validation/schemas');
+const HttpError = require('../utils/httpError');
+const sameId = require('../utils/sameId');
 
 const router = express.Router();
+router.use(requireAuth);
+
+const ownsListing = (userId, listingId) => Listing.exists({ _id: listingId, owner: userId });
+
+const findVisit = async (id) => {
+    const visit = await VisitRequest.findById(id);
+    if (!visit) throw new HttpError(404, 'Demande non trouvée.');
+    return visit;
+};
+
+// Reads a positive integer from the query string
+const toPositiveInt = (value, fallback, max = Infinity) => {
+    const number = Number.parseInt(value, 10);
+    return number > 0 ? Math.min(number, max) : fallback;
+};
 
 // GET /api/visits
-// Liste paginée/filtrée de toutes les demandes de visite
+// Demandes envoyées par l'utilisateur + demandes reçues sur ses annonces.
 // Filtres supportés: listingId, status, hostName, email
 router.get('/', async (req, res) => {
-    try {
-        const { listingId, status, hostName, email, page = 1, limit = 20 } = req.query;
-        const query = {};
-        if (listingId) query.listing = listingId;
-        if (status) query.status = status;
-        if (hostName) query.hostName = hostName;
-        if (email) query.requesterEmail = email.toLowerCase();
+    const { listingId, status, hostName, email } = req.query;
+    const page = toPositiveInt(req.query.page, 1);
+    const limit = toPositiveInt(req.query.limit, 20, 100);
 
-        const skip = (Number(page) - 1) * Number(limit);
+    const ownListingIds = await Listing.distinct('_id', { owner: req.user._id });
+    const query = { $or: [{ requester: req.user._id }, { listing: { $in: ownListingIds } }] };
+    if (listingId) query.listing = listingId;
+    if (status) query.status = status;
+    if (hostName) query.hostName = hostName;
+    if (email) query.requesterEmail = String(email).toLowerCase();
 
-        const [items, total] = await Promise.all([
-            VisitRequest.find(query).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)),
-            VisitRequest.countDocuments(query)
-        ]);
+    const [items, total] = await Promise.all([
+        VisitRequest.find(query).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+        VisitRequest.countDocuments(query),
+    ]);
 
-        res.status(200).json({
-            page: Number(page),
-            limit: Number(limit),
-            total,
-            pages: Math.ceil(total / Number(limit) || 1),
-            items
-        });
-    } catch (error) {
-        res.status(500).json({ message: 'Erreur lors de la récupération des demandes de visite.', error: error.message });
-    }
+    res.status(200).json({ page, limit, total, pages: Math.ceil(total / limit) || 1, items });
 });
 
-// GET /api/visits/:id
+// GET /api/visits/:id (demandeur ou propriétaire de l'annonce)
 router.get('/:id', async (req, res) => {
-    try {
-        const visit = await VisitRequest.findById(req.params.id);
-        if (!visit) return res.status(404).json({ message: 'Demande non trouvée.' });
-        res.status(200).json(visit);
-    } catch (error) {
-        res.status(500).json({ message: 'Erreur lors de la récupération de la demande.', error: error.message });
+    const visit = await findVisit(req.params.id);
+    if (!sameId(visit.requester, req.user._id) && !(await ownsListing(req.user._id, visit.listing))) {
+        throw new HttpError(403, 'You do not have access to this visit request.');
     }
+    res.status(200).json(visit);
 });
 
-// PATCH /api/visits/:id/status
-router.patch('/:id/status', async (req, res) => {
-    try {
-        const { status } = req.body;
-        const allowed = ['new', 'confirmed', 'declined', 'completed'];
-        if (!allowed.includes(status)) {
-            return res.status(400).json({ message: 'Statut invalide.' });
-        }
-        const updated = await VisitRequest.findByIdAndUpdate(
-            req.params.id,
-            { status },
-            { new: true }
-        );
-        if (!updated) return res.status(404).json({ message: 'Demande non trouvée.' });
-        res.status(200).json(updated);
-    } catch (error) {
-        res.status(500).json({ message: 'Erreur lors de la mise à jour du statut.', error: error.message });
+// PATCH /api/visits/:id/status (propriétaire de l'annonce)
+router.patch('/:id/status', validate(schemas.visitStatus), async (req, res) => {
+    const visit = await findVisit(req.params.id);
+    if (!(await ownsListing(req.user._id, visit.listing))) {
+        throw new HttpError(403, 'Only the owner of the listing can change the status of a visit request.');
     }
+    visit.status = req.body.status;
+    await visit.save();
+    res.status(200).json(visit);
 });
 
-// DELETE /api/visits/:id
+// DELETE /api/visits/:id (demandeur)
 router.delete('/:id', async (req, res) => {
-    try {
-        const deleted = await VisitRequest.findByIdAndDelete(req.params.id);
-        if (!deleted) return res.status(404).json({ message: 'Demande non trouvée.' });
-        res.status(200).json({ message: 'Demande supprimée.' });
-    } catch (error) {
-        res.status(500).json({ message: 'Erreur lors de la suppression.', error: error.message });
+    const visit = await findVisit(req.params.id);
+    if (!sameId(visit.requester, req.user._id)) {
+        throw new HttpError(403, 'You can only delete your own visit requests.');
     }
+    await visit.deleteOne();
+    res.status(200).json({ message: 'Demande supprimée.' });
 });
 
 module.exports = router;
