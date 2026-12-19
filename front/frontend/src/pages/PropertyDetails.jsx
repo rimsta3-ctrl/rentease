@@ -9,6 +9,7 @@ import { useFavorites } from '../contexts/FavoritesContext';
 import ContactHostForm from '../components/ContactHostForm';
 import VisitRequestForm from '../components/VisitRequestForm';
 import ReviewForm from '../components/ReviewForm';
+import { authHeaders } from '../utils/authHeaders';
 
 const defaultIcon = new L.Icon({
     iconUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png',
@@ -93,7 +94,7 @@ const PropertyDetails = ({ listings = mockListings }) => {
         try {
             const res = await fetch(`${API_BASE}/api/listings/${id}/reviews`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...authHeaders() },
                 body: JSON.stringify({
                     rating: newReview.rating,
                     comment: newReview.comment,
@@ -107,6 +108,11 @@ const PropertyDetails = ({ listings = mockListings }) => {
                     { tenantName: saved.userName, rating: saved.rating, comment: saved.comment, stayDuration: saved.stayDuration || null, _id: saved._id, createdAt: saved.createdAt },
                     ...prev.filter(r => r._id !== optimistic._id)
                 ]);
+            } else if (res.status === 401) {
+                // Not signed in: the review was refused, so do not show it as published
+                setReviews(prev => prev.filter(r => r._id !== optimistic._id));
+                alert('Please sign in to publish a review.');
+                return;
             }
         } catch (_) {
             // Fallback: persist locally only

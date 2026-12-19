@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { authHeaders } from '../utils/authHeaders';
 import './VisitRequestForm.css';
 
 const VisitRequestForm = ({ listingId, listingTitle, hostName = 'Hôte', slots = [] }) => {
@@ -24,7 +25,7 @@ const VisitRequestForm = ({ listingId, listingTitle, hostName = 'Hôte', slots =
         try {
             const res = await fetch(`${API_BASE}/api/listings/${listingId}/visits`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...authHeaders() },
                 body: JSON.stringify({
                     requesterName,
                     requesterEmail,

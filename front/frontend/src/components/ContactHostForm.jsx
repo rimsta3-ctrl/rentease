@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import axios from 'axios';
+import { authHeaders } from '../utils/authHeaders';
 import './ContactHostForm.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
@@ -28,7 +29,7 @@ const ContactHostForm = ({ listingId, listingTitle, hostName = 'Host', hostEmail
                 listingTitle,
                 hostName,
                 hostEmail,
-            });
+            }, { headers: authHeaders() });
             setStatus('success');
             setStatusMessage("Message send ! The host will respond to you quickly.");
             setMessage('');
